@@ -24,7 +24,7 @@
 
 | 種類 | 名前 | 用途 |
 | --- | --- | --- |
-| hook | [`verify-gate.sh`](hooks/verify-gate.sh) | `verify-changes` を呼ぶまで、`git commit` を止める |
+| hook | [`verify-gate.sh`](hooks/verify-gate.sh) | `verify-changes` を呼ぶまで `git commit` を、`plan-review` を呼ぶまで `git worktree add` を止める |
 | hook | [`load-rules.sh`](hooks/load-rules.sh) | 共通の規則を、セッションとサブエージェントに読み込ませる |
 | hook | [`test-record.sh`](skills/verify-changes/test-record.sh) | コミットした中身が、テストに合格した中身と同じかをログに残す |
 | hook | [`miss-record.sh`](skills/verify-changes/miss-record.sh) | `fix` のコミットの後に取りこぼしの種類の記録を促し、セッションの開始時に、多い種類を知らせる |
@@ -97,7 +97,7 @@ git config dev-harness.test 'npm test'
 コミット・push・取り込みの前には、指示を待ちます。いつも `dev-workflow` で進めるなら、プロジェクトの `CLAUDE.md` に「`dev-workflow` スキルで進める。」と書きます。
 
 > [!NOTE]
-> hookは確認のし忘れを防ぐもので、確認の中身は検査しません。`git merge`、`git cherry-pick`、`git ci` のような別名、`gh api` での書き込みは止めません。
+> hookは確認と計画のレビューのし忘れを防ぐもので、中身は検査しません。作業ツリーを足さずに始める作業では、計画のレビューを飛ばしても止まりません。`git merge`、`git cherry-pick`、`git ci` のような別名、`gh api` での書き込みは止めません。
 
 ---
 
@@ -106,7 +106,7 @@ git config dev-harness.test 'npm test'
 | コマンド | 内容 |
 | --- | --- |
 | `bash tests/hooks.sh` | hookの判定と、同梱するファイルの漏れを確かめる(約11秒) |
-| `claude plugin eval . --scaffold --allow-tools Bash --no-publish -j 3` | プラグインのありとなしで、Claudeが手順どおりに動くかを比べる。モデルを36回動かすので、利用枠を使う |
+| `claude plugin eval . --scaffold --allow-tools Bash --no-publish -j 3` | プラグインのありとなしで、Claudeが手順どおりに動くかを比べる。モデルを42回動かすので、利用枠を使う |
 
 ## ライセンス
 

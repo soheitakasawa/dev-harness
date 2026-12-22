@@ -117,6 +117,47 @@ verify
 fire PostCompact '' '{}'
 expect "会話の要約の後は、また止める" deny "$(try 'git commit -m x')"
 
+enter() { decision "$(fire PreToolUse EnterWorktree "$(jq -cn --argjson i "$1" '{tool_input: $i}')")"; }
+reset
+verify
+while IFS= read -r cmd; do
+  expect "計画のレビューの前は止める: $cmd" deny "$(try "$cmd")"
+done <<'E'
+git worktree add ../x
+git -C /repo worktree  add -b fix/1 ../x origin/main
+git fetch && git worktree add ../x
+for n in 1 2; do git worktree add ../$n; done
+git -c a=b --no-pager -C "/a b" worktree add ../x
+"/usr/bin/git" worktree add ../x
+E
+expect "計画のレビューの前は止める: EnterWorktree" deny "$(enter '{"name": "x"}')"
+expect "今ある作業ツリーに移るだけなら止めない" null "$(enter '{"path": "/x"}')"
+while IFS= read -r cmd; do
+  expect "作業ツリーを足さなければ止めない: $cmd" null "$(try "$cmd")"
+done <<'E'
+git worktree list
+git worktree remove ../x; git add a
+git worktree address
+git commit -m "feat: git worktree add をhookで止める"
+gh pr create --title "git worktree add を止める"
+E
+reset
+verify plan-review
+expect "計画のレビューの後は通す" "null null" "$(try 'git worktree add ../x') $(enter '{"name": "x"}')"
+expect "計画のレビューだけでは、コミットを止める" deny "$(try 'git commit -m x')"
+expect "2つの操作を1行で行うなら、両方の印が要る" deny "$(try 'git worktree add ../x && git commit -m x')"
+fire PostToolUse Bash "$(command_input 'git commit -m "git worktree add"')" >/dev/null
+fire PostToolUseFailure Bash "$(command_input 'git worktree add ../x')" >/dev/null
+expect "作業ツリーを足せなかったら、そのままやり直せる" null "$(try 'git worktree add ../x')"
+fire PostToolUse Bash "$(command_input 'git worktree add ../x')" >/dev/null
+expect "作業ツリーを足した後は、また止める" deny "$(try 'git worktree add ../y')"
+verify plan-review
+verify
+fire PostToolUse Bash "$(command_input 'git commit -m x')" >/dev/null
+expect "コミットは、計画のレビューの印を消さない" null "$(try 'git worktree add ../x')"
+fire PostCompact '' '{}'
+expect "会話の要約の後は、作業ツリーもまた止める" deny "$(try 'git worktree add ../x')"
+
 expect "判定のhookが失敗したら止める設定になっている" block \
   "$(jq -r '.hooks.PreToolUse[].hooks[] | select(.command | contains("verify-gate.sh")) | .onFailure' <"$ROOT/hooks/hooks.json")"
 
@@ -307,6 +348,8 @@ done
 without_jq() { PATH="$TMP/bin" bash "$ROOT/hooks/$1" ${2:-} <<<"$3"; }
 expect "jqが無ければコミットを止める" deny \
   "$(decision "$(without_jq verify-gate.sh check '{"tool_name": "Bash", "tool_input": {"command": "git commit -m x"}}')")"
+expect "jqが無ければ、作業ツリーを足すのも止める" deny \
+  "$(decision "$(without_jq verify-gate.sh check '{"tool_name": "Bash", "tool_input": {"command": "git worktree add ../x"}}')")"
 expect "jqが無くてもコミット以外は止めない" null \
   "$(decision "$(without_jq verify-gate.sh check '{"tool_name": "Bash", "tool_input": {"command": "ls"}}')")"
 expect "jqが無ければ、テストの記録は何もせずに終わる" 0 \

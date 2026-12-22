@@ -34,7 +34,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^(Bash|PowerShell|mcp__github__push_files|mcp__github__create_or_update_file)$",
+        "matcher": "^(Bash|PowerShell|EnterWorktree|mcp__github__push_files|mcp__github__create_or_update_file)$",
         "hooks": [
           {
             "type": "command",
@@ -57,7 +57,7 @@
         ]
       },
       {
-        "matcher": "^(Bash|PowerShell|mcp__github__push_files|mcp__github__create_or_update_file)$",
+        "matcher": "^(Bash|PowerShell|EnterWorktree|mcp__github__push_files|mcp__github__create_or_update_file)$",
         "hooks": [
           {
             "type": "command",
