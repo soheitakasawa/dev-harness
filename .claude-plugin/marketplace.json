@@ -1,0 +1,12 @@
+{
+  "name": "soheitakasawa",
+  "description": "Claude Codeで開発を進めるためのプラグイン",
+  "owner": { "name": "soheitakasawa" },
+  "plugins": [
+    {
+      "name": "dev-harness",
+      "source": "./",
+      "description": "起票から引き継ぎまでの開発の進め方と、確認を済ませるまでコミットを止めるhook"
+    }
+  ]
+}

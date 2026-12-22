@@ -1,0 +1,2 @@
+# 改行がCRLFになると、bashがhookの台本を読めず、Bashの操作がすべて止まる。
+*.sh text eol=lf

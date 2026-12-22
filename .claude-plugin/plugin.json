@@ -1,0 +1,11 @@
+{
+  "name": "dev-harness",
+  "displayName": "Dev Harness",
+  "description": "起票から引き継ぎまでの開発の進め方と、確認を済ませるまでコミットを止めるhook",
+  "author": { "name": "soheitakasawa", "url": "https://github.com/soheitakasawa" },
+  "homepage": "https://github.com/soheitakasawa/dev-harness",
+  "repository": "https://github.com/soheitakasawa/dev-harness",
+  "license": "MIT",
+  "keywords": ["workflow", "code-review", "verification", "hooks", "japanese"],
+  "engines": { "claude-code": ">=2.1.295" }
+}

@@ -1,0 +1,52 @@
+name: test
+
+on:
+  push:
+    paths:
+      - '.github/workflows/test.yml'
+      - '.gitattributes'
+      - 'hooks/**'
+      - 'rules/**'
+      - 'skills/**/*.sh'
+      - 'skills/verify-changes/SKILL.md'
+      - 'tests/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hooks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Git for Windowsの既定の入れ方では、WSLのbash.exeがPATHの先に来る。
+      - name: WSLのbashが先にあるPATHでも、関門が働く
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Windows\system32;C:\Windows;C:\Program Files\Git\cmd;$(Split-Path (Get-Command jq).Source)"
+          $gate = "bash '$($PWD.Path.Replace('\', '/'))/hooks/verify-gate.sh' check"
+          foreach ($case in @('git commit -m x', 'deny'), @('ls', '')) {
+            $json = @{ session_id = 's'; tool_name = 'PowerShell'; tool_input = @{ command = $case[0] } } | ConvertTo-Json -Compress
+            $start = Get-Date
+            $out = $json | & "C:\Program Files\Git\bin\bash.exe" -c "type -a bash >&2; $gate" | ConvertFrom-Json
+            $ms = [int]((Get-Date) - $start).TotalMilliseconds
+            $decision = "$($out.hookSpecificOutput.permissionDecision)"
+            "$($case[0]): 終了コード $LASTEXITCODE、判定 '$decision'、$ms ミリ秒"
+            if ($LASTEXITCODE -ne 0 -or $decision -ne $case[1]) { exit 1 }
+          }
+      - run: bash tests/hooks.sh
+        if: always()
+        shell: bash
