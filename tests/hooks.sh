@@ -169,7 +169,7 @@ at() { jq -cn --arg c "$1" --arg d "${2:-$repo}" '{cwd: $d, tool_input: {command
 logged() {
   local before after
   before=$(cat "$CLAUDE_PLUGIN_DATA/test-record.log" 2>/dev/null | wc -l)
-  bash "$record" check <<<"$(at "$@")"
+  bash "$record" check <<<"$(at "$@")" >/dev/null
   after=$(cat "$CLAUDE_PLUGIN_DATA/test-record.log" 2>/dev/null | wc -l)
   if ((after > before)); then tail -1 "$CLAUDE_PLUGIN_DATA/test-record.log" | cut -f2; else echo none; fi
 }
@@ -297,8 +297,9 @@ for subject in 'feat: x' 'fixture: x' 'fixup! fix: x' 'Revert "fix: x"'; do
   expect "fixでなければ記録しない: $subject" 2 "$(miss_add 想定外の入力)"
 done
 
+# 場所はgitの外にし、テストの記録の知らせを混ぜない。
 reminded() {
-  fire "$1" Bash "$(jq -cn --arg c "$2" --argjson o "$3" '{tool_input: {command: $c}} + $o')" |
+  fire "$1" Bash "$(jq -cn --arg c "$2" --argjson o "$3" --arg d "$TMP" '{cwd: $d, tool_input: {command: $c}} + $o')" |
     jq -r '.hookSpecificOutput.additionalContext // empty' | sed 's/、.*//'
 }
 expect "fixのコミットだけを、ハッシュを添えて促す" "fixのコミット(abc1234 def5678)をした。それぞれについて" \
@@ -339,6 +340,166 @@ for event in SessionStart SubagentStart; do
   expect "規則を読み込む: $event" "$event true true" "$(jq -r '.hookSpecificOutput |
     "\(.hookEventName) \(.additionalContext | contains("## 危ない操作")) \(.additionalContext | length < 10000)"' <<<"$output")"
 done
+
+each() {
+  local name=$1 want=$2 tool=${3:-Bash} cmd
+  while IFS= read -r cmd; do expect "$name: $cmd" "$want" "$(try "$cmd" "$tool")"; done
+}
+reset
+verify
+each "gitのhookを飛ばすなら、ユーザーに確かめる" ask <<'E'
+git commit --no-verify -m x
+git commit -m "a b" --no-verify
+git commit -nm x
+git commit -qan -m x
+cd /a && git push -u origin b --no-verify
+git -C /a merge --no-verify b
+git am -n x.patch
+git -c core.hooksPath=/dev/null push
+git config core.hooksPath /dev/null
+git config --unset core.hooksPath
+HUSKY=0 git push
+export HUSKY=0; git push
+SKIP=mypy git commit -m x
+GIT_CONFIG_COUNT=0 git commit -m x
+git -c hook.dev-harness-before.enabled=false commit -m x
+A="b c" D=/x git push --no-verify
+command git commit -n -m x
+{ git commit -n -m x; }
+git -c "core.hooksPath=/dev/null" commit -m x
+env -u GIT_CONFIG_COUNT git commit -m x
+unset GIT_CONFIG_COUNT; git commit -m x
+env -i git commit -m x
+GIT_REFLOG_ACTION=x git commit -m x
+E
+expect "gitのhookを飛ばすなら、ユーザーに確かめる: PowerShell" ask "$(try '$env:HUSKY = "0"; git push' PowerShell)"
+each "飛ばさなければ、確かめない" null <<'E'
+git push -n
+git commit -m "--no-verify"
+git commit -mnote
+git config --get core.hooksPath
+git config core.hooksPath
+git config core.hooksPath 2>/dev/null; git push
+git config --get core.hooksPath >/dev/null
+A=1 git push origin b
+git -C /a push origin b
+HUSKY=0 pnpm install
+SKIP=3; echo git
+grep -rn "git push --no-verify" .
+gh pr create --body "git push --no-verify"
+E
+reset
+expect "確認の前なら、飛ばすかを聞く前に止める" deny "$(try 'git commit --no-verify -m x')"
+each "ブランチの無い一時的な作業ツリーは止めない" null <<'E'
+git worktree add --detach ../x origin/main
+git fetch && git worktree add -q -d ../x; ls
+E
+each "一時的な作業ツリーでも、ブランチを作るなら止める" deny <<'E'
+git worktree add --detach ../x && git -C ../x switch -c fix/1
+git worktree add --detach ../x && git -C ../x switch --create=fix/1
+git worktree add --detach ../x; git worktree add ../y
+A=1 git worktree add ../y
+E
+
+# ここから、実際のgitにコミットの検査を渡して確かめる。
+native="$TMP/native"
+session_start() {
+  : >"$TMP/env"
+  CLAUDE_ENV_FILE="$TMP/env" fire SessionStart '' '{"session_id": "s9"}' >/dev/null
+}
+reset
+session_start
+if [[ ! -s "$TMP/env" ]]; then
+  echo "gitが2.54より古いかWindowsのため、gitに渡す検査は確かめていない: $(git version)"
+  expect "検査を渡せなければ、文字の照合に任せる" 0 "$(find "$CLAUDE_PLUGIN_DATA" -name '*.native' 2>/dev/null | wc -l | tr -d ' ')"
+else
+  git init -q "$native"
+  git -C "$native" config dev-harness.test true
+  in_session() {
+    # $1のコマンドを、Claudeのツールと同じく、渡した環境で動かす。
+    (cd "$native" && . "$TMP/env" && export DEV_HARNESS_TEMP='^$' CLAUDE_CODE_SESSION_ID=s9 \
+      GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_EDITOR=true && eval "$1") 2>&1
+  }
+  allow() { fire PostToolUse Skill '{"session_id": "s9", "tool_input": {"skill": "verify-changes"}}'; }
+  finish() { fire "${1:-PostToolUse}" Bash "$(jq -cn --arg d "$TMP" '{session_id: "s9", cwd: $d, tool_input: {command: "x"}}')" | jq -r '.hookSpecificOutput.additionalContext'; }
+  tree() { git -C "$native" log --oneline 2>/dev/null | wc -l | tr -d ' '; }
+  try9() { decision "$(fire PreToolUse Bash "$(jq -cn --arg c "$1" '{session_id: "s9", tool_input: {command: $c}}')")"; }
+
+  expect "gitが検査するセッションでは、文字の照合で止めない" "null deny" "$(try9 'echo git commit') $(try9 'git worktree add ../x')"
+  while IFS= read -r cmd; do
+    out=$(in_session "$cmd")
+    expect "確認の前は、gitの中で止まる: $cmd" "0 1" "$(tree) $(grep -c 'verify-changes スキルを呼び' <<<"$out")"
+  done <<'E'
+git commit --allow-empty -qm x
+git commit --allow-empty -qm x --no-verify
+git -c core.hooksPath=/dev/null commit --allow-empty -qm x
+git -c alias.ci=commit ci --allow-empty -qm x
+bash -euo pipefail -c "git commit --allow-empty -qm x"
+echo "git commit --allow-empty -qm x" >../s.sh; bash ../s.sh
+python3 -c 'import subprocess; subprocess.run(["git","commit","--allow-empty","-qm","x"])'
+cd .. && git -C native commit --allow-empty -qm x
+E
+  expect "止めたことを、hookからも1回だけ伝える" "1 0" \
+    "$(finish PostToolUseFailure | grep -c 'hookが止めた。コミットの前に') $(finish | grep -c 'hookが止めた')"
+  allow
+  in_session 'echo a >a.sh; git add a.sh; git commit -qm "fix: a"; echo b >b.sh; git add b.sh; git commit -qm "feat: b"'
+  expect "確認の後は、1つのコマンドの中の2つのコミットを通す" 2 "$(tree)"
+  told=$(finish)
+  expect "合格の記録が無いコミットを、1つずつ知らせる" 2 "$(grep -c '合格の記録が無い' <<<"$told")"
+  expect "fixのコミットだけ、種類の記録を促す" "fixのコミット($(git -C "$native" log -1 --format=%h HEAD~1))をした" "$(grep -oE 'fixのコミット\([^)]*\)をした' <<<"$told")"
+  expect "同じコミットを、2回は知らせない" "" "$(finish)"
+  in_session 'git commit --allow-empty -qm x' >/dev/null
+  expect "コミットの後は、また止める" 2 "$(tree)"
+  finish >/dev/null
+
+  allow
+  (cd "$native" && bash "$record" run >/dev/null 2>&1)
+  in_session 'git commit --amend -qm "feat: c"' >/dev/null
+  expect "合格した中身のコミットでは、何も知らせない" "" "$(finish PostToolUseFailure)"
+  expect "コミットの後のコマンドが失敗しても、印を消す" 1 "$(in_session 'git commit --allow-empty -qm x' | grep -c スキルを呼び)"
+
+  allow
+  in_session 'git switch -qc one; echo 1 >one; git add one; git commit -qm one; git switch -q -; echo 2 >two; git add two; git commit -qm two; git tag two' >/dev/null
+  finish >/dev/null
+  before=$(tree)
+  in_session 'git merge -q --no-edit one' >/dev/null
+  expect "マージが作るコミットは止めない" "$((before + 2))" "$(tree)"
+  in_session 'git switch -qc three HEAD~1; git cherry-pick one >/dev/null' >/dev/null
+  expect "cherry-pickが作るコミットは止めない" one "$(git -C "$native" log -1 --format=%s)"
+  in_session 'git switch -qc four one; git rebase -q three~1' >/dev/null
+  expect "rebaseが作るコミットは止めない" "one two" "$(git -C "$native" log -2 --format=%s | paste -sd ' ' -)"
+  in_session 'git switch -qc five two~1; git cherry-pick one two >/dev/null' >/dev/null
+  expect "続けてのcherry-pickも止めない" 'two one' "$(git -C "$native" log -2 --format=%s | paste -sd ' ' -)"
+  expect "つなぐだけのコミットは知らせない" "" "$(finish)"
+
+  in_session 'git revert --no-edit HEAD' >/dev/null
+  expect "取り消しのコミットは、確認の前は止める" two "$(git -C "$native" log -1 --format=%s)"
+  allow
+  in_session 'git revert --quit; git reset -q --hard; git revert --no-edit HEAD' >/dev/null
+  expect "取り消しのコミットは、確認の後は通す" 'Revert "two"' "$(git -C "$native" log -1 --format=%s)"
+  finish >/dev/null
+
+  before=$(tree)
+  in_session 'DEV_HARNESS_GATE=/none/git-gate.sh; git commit --allow-empty -qm x' >/dev/null
+  expect "検査の台本が無くなっても、コミットを止め続けない" "$((before + 1))" "$(tree)"
+  in_session 'git commit --allow-empty -qm x' >/dev/null
+  fire PostToolUse Bash '{"session_id": "s9", "tool_input": {"command": "git commit -m x; ls"}}' >/dev/null
+  expect "gitの中で止めたときは、文字の照合に戻さない" null "$(try9 'git commit -m x')"
+  fire PostToolUse Bash '{"session_id": "s9", "tool_input": {"command": "echo git commit"}}' >/dev/null
+  expect "コミットを動かしていなければ、文字の照合に戻さない" null "$(try9 'git commit -m x')"
+  fire PostToolUseFailure Bash '{"session_id": "s9", "tool_input": {"command": "git commit -m x"}}' >/dev/null
+  expect "コミットが失敗したときは、文字の照合に戻さない" null "$(try9 'git commit -m x')"
+  fire PostToolUse Bash '{"session_id": "s9", "tool_input": {"command": "git commit -m x"}}' >/dev/null
+  expect "コミットが通ったのにgitが書き残していなければ、文字の照合に戻す" deny "$(try9 'git commit -m x')"
+
+  before=$(tree)
+  in_session 'unset DEV_HARNESS_TEMP; git commit --allow-empty -qm x' >/dev/null
+  expect "一時の置き場のリポジトリは止めない" "$((before + 1))" "$(tree)"
+  in_session 'unset CLAUDE_CODE_SESSION_ID; git commit --allow-empty -qm x' >/dev/null
+  expect "Claudeの外では止めない" "$((before + 2))" "$(tree)"
+  expect "Claudeの中のClaudeでも、検査を重ねない" "$(cat "$TMP/env")" "$(. "$TMP/env"; session_start; cat "$TMP/env")"
+  expect "前からある設定の後ろに足す" 5 "$(export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c; session_start; . "$TMP/env"; echo "$GIT_CONFIG_COUNT")"
+fi
 
 mkdir "$TMP/bin"
 for name in bash cat dirname grep; do

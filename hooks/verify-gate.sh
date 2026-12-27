@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 set -u
+shopt -s extglob
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-MARK_DIR="${CLAUDE_PLUGIN_DATA:-${TMPDIR:-/tmp}}/claude-verify-gate"
 
+. "$ROOT/skills/verify-changes/common.sh"
 input=$(cat)
 
 # Windowsではコマンドの起動が遅いため、止める対象でありえない入力は、jqを起動する前に抜ける。
 if [[ "${1:-}" == check || "${1:-}" == consume ]] &&
-  [[ "$input" != *commit* && "$input" != *mcp__github__* && "$input" != *orktree* ]]; then
+  [[ "$input" != *commit* && "$input" != *mcp__github__* && "$input" != *orktree* && "$input" != *git* ]] &&
+  ! { [[ "$1" == consume ]] && compgen -G "$MARK_DIR/*.@(commits.mark|stopped)" >/dev/null; }; then
   exit 0
 fi
 
@@ -20,8 +22,6 @@ if ! type -P jq >/dev/null; then
   exit 0
 fi
 
-. "$ROOT/skills/verify-changes/common.sh"
-
 session=$(jq -r '.session_id // "nosession"' <<<"$input")
 tool=$(jq -r '.tool_name // ""' <<<"$input")
 
@@ -31,7 +31,8 @@ mark_of() { echo "$MARK_DIR/$session.$1"; }
 needed_skills() {
   local cmd
   cmd=$(jq -r '.tool_input.command // ""' <<<"$input")
-  if [[ "$tool" == mcp__github__push_files || "$tool" == mcp__github__create_or_update_file ]] || is_git_commit "$cmd"; then
+  if [[ "$tool" == mcp__github__push_files || "$tool" == mcp__github__create_or_update_file ]] ||
+    { ! is_native "$session" && is_git_commit "$cmd"; }; then
     echo verify-changes
   fi
   # pathを渡したEnterWorktreeは、今ある作業ツリーに移るだけで、足さない。
@@ -39,13 +40,6 @@ needed_skills() {
     [[ "$tool" == EnterWorktree && -z "$(jq -r '.tool_input.path // ""' <<<"$input")" ]]; then
     echo plan-review
   fi
-}
-
-reason_of() {
-  case "$1" in
-  verify-changes) echo "コミットの前に、Skillツールで verify-changes スキルを呼び、その手順で確認して、結果をユーザーに報告してから、もう一度コミットする。印はコミットのたびに消える。" ;;
-  plan-review) echo "作業ツリーを足す前に、Skillツールで plan-review スキルを呼び、当たる変更かを判断する。当たるなら、計画のレビューの結果をユーザーに伝え、方針の承認を得てから足す。当たらないなら、そう伝えて足してよい。印は作業ツリーを足すたびに消える。" ;;
-  esac
 }
 
 case "${1:-}" in
@@ -68,16 +62,36 @@ check)
         permissionDecision: "deny",
         permissionDecisionReason: $reason
       }}'
-      break
+      exit 0
     fi
   done
+  # 飛ばしてよいかをAIに判断させないよう、denyではなくaskで、ユーザーに直接確かめる。
+  if [[ "$tool" == Bash || "$tool" == PowerShell ]] && skips_git_hooks "$(jq -r '.tool_input.command // ""' <<<"$input")"; then
+    jq -n '{hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+      permissionDecisionReason: "gitのhook(コミットやpushの前の自動検査)を飛ばすコマンド。検査なしで進めてよいときだけ許可する。"
+    }}'
+  fi
   ;;
 consume)
   event=$(jq -r '.hook_event_name // ""' <<<"$input")
+  commits=$(take_commits "$session" mark)
+  [[ -z "$commits" ]] || rm -f "$(mark_of verify-changes)"
+  if rm "$(mark_of stopped)" 2>/dev/null; then
+    commits=stopped
+    jq -n --arg event "$event" --arg reason "$(reason_of verify-changes)" \
+      '{hookSpecificOutput: {hookEventName: $event, additionalContext: "このコマンドの中のコミットを、dev-harnessのhookが止めた。\($reason)"}}'
+  fi
   for name in $(needed_skills); do
     # ブランチ名の重複などで作業ツリーを足せなかったときは、同じ計画のままやり直せるようにする。
     [[ "$name" == plan-review && "$event" == PostToolUseFailure ]] || rm -f "$(mark_of "$name")"
   done
+  # コミットが通ったのにgitが何も書き残していなければ、検査が届いていない。素通りを続けないよう、文字の照合に戻す。
+  if [[ -z "$commits" && "$event" == PostToolUse ]] && is_native "$session" &&
+    starts_git_commit "$(jq -r '.tool_input.command // ""' <<<"$input")"; then
+    rm -f "$(mark_of native)" "$(mark_of verify-changes)"
+  fi
   ;;
 clear)
   rm -f "$(mark_of verify-changes)" "$(mark_of plan-review)"

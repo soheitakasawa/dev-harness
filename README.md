@@ -24,9 +24,10 @@
 
 | 種類 | 名前 | 用途 |
 | --- | --- | --- |
-| hook | [`verify-gate.sh`](hooks/verify-gate.sh) | `verify-changes` を呼ぶまで `git commit` を、`plan-review` を呼ぶまで `git worktree add` を止める |
+| hook | [`verify-gate.sh`](hooks/verify-gate.sh) | `verify-changes` を呼ぶまで `git commit` を、`plan-review` を呼ぶまで `git worktree add` を止める。gitのhookを飛ばすコマンドは、ユーザーに確かめる |
+| hook | [`git-env.sh`](hooks/git-env.sh)、[`git-gate.sh`](hooks/git-gate.sh) | Claudeが動かすgitに検査を渡し、`verify-changes` を呼ぶまでのコミットを、gitの中で止める |
 | hook | [`load-rules.sh`](hooks/load-rules.sh) | 共通の規則を、セッションとサブエージェントに読み込ませる |
-| hook | [`test-record.sh`](skills/verify-changes/test-record.sh) | コミットした中身が、テストに合格した中身と同じかをログに残す |
+| hook | [`test-record.sh`](skills/verify-changes/test-record.sh) | コミットした中身が、テストに合格した中身と同じかをログに残し、合格の記録が無ければClaudeに知らせる |
 | hook | [`miss-record.sh`](skills/verify-changes/miss-record.sh) | `fix` のコミットの後に取りこぼしの種類の記録を促し、セッションの開始時に、多い種類を知らせる |
 | スキル | [`dev-workflow`](skills/dev-workflow/SKILL.md) | 起票から引き継ぎまでを、10段階で進める |
 | スキル | [`plan-review`](skills/plan-review/SKILL.md) | 本番・権限・外部の挙動に頼る変更の前提を、書く前に確かめる |
@@ -74,7 +75,7 @@ Claude Codeの中で実行します。
 git config dev-harness.test 'npm test'
 ```
 
-決めたリポジトリでは、`verify-changes` がテストをこのコマンドで流し、合格した中身を記録します。コミットのたびに、ログ(`test-record.log`)に `一致`・`記録なし`・`不明` のどれかを1行残します。コミットは止めません。
+決めたリポジトリでは、`verify-changes` がテストをこのコマンドで流し、合格した中身を記録します。コミットのたびに、ログ(`test-record.log`)に `一致`・`記録なし`・`不明` のどれかを1行残し、`記録なし` と `不明` はその場でClaudeにも知らせます。コミットは止めません。
 
 ### 取りこぼしの記録
 
@@ -97,7 +98,11 @@ git config dev-harness.test 'npm test'
 コミット・push・取り込みの前には、指示を待ちます。いつも `dev-workflow` で進めるなら、プロジェクトの `CLAUDE.md` に「`dev-workflow` スキルで進める。」と書きます。
 
 > [!NOTE]
-> hookは確認と計画のレビューのし忘れを防ぐもので、中身は検査しません。作業ツリーを足さずに始める作業では、計画のレビューを飛ばしても止まりません。`git merge`、`git cherry-pick`、`git ci` のような別名、`gh api` での書き込みは止めません。
+> hookは確認と計画のレビューのし忘れを防ぐもので、中身は検査しません。作業ツリーを足さずに始める作業では、計画のレビューを飛ばしても止まりません。`git merge`、`git cherry-pick`、`git rebase`、`gh api` での書き込みと、ブランチを作らない一時的な作業ツリー(`--detach`)は止めません。`git revert` と、衝突を直した後のマージのコミットは、gitが2.54以上なら止めます。
+>
+> コミットは、gitが実際にコミットするときに止めます。別名、台本、ほかの言語からgitを動かしても、`--no-verify` を付けても止まります。ユーザーのgitの設定は変えず、Claudeのコマンドにだけ環境変数で渡します。一時の置き場(`/tmp`、`/var/folders`)のリポジトリ、コンテナや別の端末の中のgitは見ません。gitを使わずに書き込むライブラリも見ません。gitが2.54より古いときと、Windowsでは、コマンドの文字だけで判断するため、別名や台本の中のコミットは止まりません。
+>
+> `--no-verify`、`core.hooksPath`、`HUSKY=0` などでプロジェクトのhookを飛ばすコマンドは、実行の前に許可を求める画面が出ます。答える人がいない実行(`claude -p`)では、拒否されます。
 
 ---
 
