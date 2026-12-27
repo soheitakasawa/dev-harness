@@ -19,6 +19,11 @@ record_dir() {
   printf '%s/dev-harness/tested\n' "$(git rev-parse --path-format=absolute --git-common-dir)"
 }
 
+# 合格した中身がコミット済みなら、そのコミット。まとめた版に含まれるPRを、マージのときに見分けるために残す。
+tested_commit() {
+  [[ "$(git rev-parse -q --verify 'HEAD^{tree}')" != "$1" ]] || git rev-parse HEAD
+}
+
 log() {
   mkdir -p "$LOG_DIR" &&
     printf '%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$1" "$2" "$3" >>"$LOG_DIR/test-record.log"
@@ -38,7 +43,7 @@ run() {
     echo "テストが失敗した(終了コード $status)。記録していない。"
   elif [[ "$(fingerprint)" != "$tree" ]]; then
     echo "テストの途中でファイルが変わった。どの中身に合格したかが分からないため、記録していない。"
-  elif mkdir -p "$(record_dir)" && touch "$(record_dir)/$tree"; then
+  elif mkdir -p "$(record_dir)" && tested_commit "$tree" >>"$(record_dir)/$tree"; then
     echo "テストに合格した。この中身を記録した: $tree"
   else
     echo "テストに合格したが、記録を書き込めなかった。"

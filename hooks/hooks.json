@@ -39,7 +39,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^(Bash|PowerShell|EnterWorktree|mcp__github__push_files|mcp__github__create_or_update_file)$",
+        "matcher": "^(Bash|PowerShell|EnterWorktree|mcp__github__push_files|mcp__github__create_or_update_file|mcp__github__merge_pull_request)$",
         "hooks": [
           {
             "type": "command",
@@ -120,6 +120,17 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/verify-gate.sh\" clear",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/claim-check.sh\"",
             "timeout": 10
           }
         ]

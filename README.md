@@ -26,6 +26,8 @@
 | --- | --- | --- |
 | hook | [`verify-gate.sh`](hooks/verify-gate.sh) | `verify-changes` を呼ぶまで `git commit` を、`plan-review` を呼ぶまで `git worktree add` を止める。gitのhookを飛ばすコマンドは、ユーザーに確かめる |
 | hook | [`git-env.sh`](hooks/git-env.sh)、[`git-gate.sh`](hooks/git-gate.sh) | Claudeが動かすgitに検査を渡し、`verify-changes` を呼ぶまでのコミットを、gitの中で止める |
+| hook | [`merge-gate.sh`](hooks/merge-gate.sh)、[`bin/gh`](hooks/bin/gh) | Claudeが `gh pr merge` を動かすとき、PRの最新の中身にテスト全体の合格の記録が無ければ止める |
+| hook | [`claim-check.sh`](hooks/claim-check.sh) | 計画や報告の「一般的な方法か」に、見た先(その会話で開いたURLか、見たコードの場所)が無ければ、1回だけ書き直させる |
 | hook | [`load-rules.sh`](hooks/load-rules.sh) | 共通の規則を、セッションとサブエージェントに読み込ませる |
 | hook | [`test-record.sh`](skills/verify-changes/test-record.sh) | コミットした中身が、テストに合格した中身と同じかをログに残し、合格の記録が無ければClaudeに知らせる |
 | hook | [`miss-record.sh`](skills/verify-changes/miss-record.sh) | `fix` のコミットの後に取りこぼしの種類の記録を促し、セッションの開始時に、多い種類を知らせる |
@@ -103,6 +105,8 @@ git config dev-harness.test 'npm test'
 > コミットは、gitが実際にコミットするときに止めます。別名、台本、ほかの言語からgitを動かしても、`--no-verify` を付けても止まります。ユーザーのgitの設定は変えず、Claudeのコマンドにだけ環境変数で渡します。一時の置き場(`/tmp`、`/var/folders`)のリポジトリ、コンテナや別の端末の中のgitは見ません。gitを使わずに書き込むライブラリも見ません。gitが2.54より古いときと、Windowsでは、コマンドの文字だけで判断するため、別名や台本の中のコミットは止まりません。
 >
 > `--no-verify`、`core.hooksPath`、`HUSKY=0` などでプロジェクトのhookを飛ばすコマンドは、実行の前に許可を求める画面が出ます。答える人がいない実行(`claude -p`)では、拒否されます。
+>
+> マージは、`git config dev-harness.test` でテストのコマンドを決めたリポジトリで、`gh pr merge` とGitHubのMCPのマージを確かめます。文書だけのPRと、合格した版に含まれるPR(積み重ねたPRの下側も)は止めません。コミットしていないファイルが混ざった合格は、PRの中身と一致しないため使えません。`gh api` でのマージ、`gh` の別名、`gh` をフルパスで呼ぶとき、別のリポジトリのPR、GitHubの画面でのマージは見ません。Windowsでは、MCPのマージだけを確かめます。ユーザーが `!` で動かすコマンドにも効くので、テストなしでマージするときは、先頭に `DEV_HARNESS_UNTESTED=1` を付けます。
 
 ---
 
