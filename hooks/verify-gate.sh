@@ -9,14 +9,14 @@ input=$(cat)
 
 # Windowsではコマンドの起動が遅いため、止める対象でありえない入力は、jqを起動する前に抜ける。
 if [[ "${1:-}" == check || "${1:-}" == consume ]] &&
-  [[ "$input" != *commit* && "$input" != *mcp__github__* && "$input" != *orktree* && "$input" != *git* ]] &&
+  [[ "$input" != *commit* && "$input" != *mcp__github__* && "$input" != *orktree* && "$input" != *git* && "$input" != *DEV_HARNESS_* ]] &&
   ! { [[ "$1" == consume ]] && compgen -G "$MARK_DIR/*.@(commits.mark|stopped)" >/dev/null; }; then
   exit 0
 fi
 
 if ! type -P jq >/dev/null; then
   if [[ "${1:-}" == check ]] &&
-    grep -Eq 'git.*(commit|worktree.*add)|mcp__github__(push_files|create_or_update_file)|"EnterWorktree"' <<<"$input"; then
+    grep -Eq 'git.*(commit|worktree.*add)|mcp__github__(push_files|create_or_update_file|merge_pull_request)|DEV_HARNESS_UNTESTED|"EnterWorktree"' <<<"$input"; then
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"jqが無いため、確認や計画のレビューが済んだかを判定できず、止めた。jqを入れるようユーザーに伝える。"}}'
   fi
   exit 0
@@ -42,6 +42,15 @@ needed_skills() {
   fi
 }
 
+decide() {
+  jq -n --arg decision "$1" --arg reason "$2" '{hookSpecificOutput: {
+    hookEventName: "PreToolUse",
+    permissionDecision: $decision,
+    permissionDecisionReason: $reason
+  }}'
+  exit 0
+}
+
 case "${1:-}" in
 mark)
   skill=$(jq -r '.tool_input.skill // ""' <<<"$input")
@@ -56,22 +65,20 @@ mark)
   ;;
 check)
   for name in $(needed_skills); do
-    if [[ ! -f "$(mark_of "$name")" ]]; then
-      jq -n --arg reason "$(reason_of "$name")" '{hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: $reason
-      }}'
-      exit 0
-    fi
+    [[ -f "$(mark_of "$name")" ]] || decide deny "$(reason_of "$name")"
   done
+  if [[ "$tool" == mcp__github__merge_pull_request ]]; then
+    IFS=$'\t' read -r cwd number repo < <(
+      jq -r '[.cwd, .tool_input.pull_number, "\(.tool_input.owner)/\(.tool_input.repo)"] | @tsv' <<<"$input")
+    reason=$(cd "$cwd" && bash "$ROOT/hooks/merge-gate.sh" gh pr merge "$number" -R "$repo" 2>&1) || decide deny "$reason"
+  fi
   # 飛ばしてよいかをAIに判断させないよう、denyではなくaskで、ユーザーに直接確かめる。
-  if [[ "$tool" == Bash || "$tool" == PowerShell ]] && skips_git_hooks "$(jq -r '.tool_input.command // ""' <<<"$input")"; then
-    jq -n '{hookSpecificOutput: {
-      hookEventName: "PreToolUse",
-      permissionDecision: "ask",
-      permissionDecisionReason: "gitのhook(コミットやpushの前の自動検査)を飛ばすコマンド。検査なしで進めてよいときだけ許可する。"
-    }}'
+  if [[ "$tool" == Bash || "$tool" == PowerShell ]]; then
+    cmd=$(jq -r '.tool_input.command // ""' <<<"$input")
+    [[ "$cmd" != *DEV_HARNESS_UNTESTED=* ]] ||
+      decide ask "テスト全体の合格の記録が無いPRをマージするコマンド。テストなしで進めてよいときだけ許可する。"
+    ! skips_git_hooks "$cmd" ||
+      decide ask "gitのhook(コミットやpushの前の自動検査)を飛ばすコマンド。検査なしで進めてよいときだけ許可する。"
   fi
   ;;
 consume)

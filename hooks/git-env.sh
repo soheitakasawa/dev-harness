@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Claudeが動かすgitにだけ、コミットの前後の検査を渡す。環境変数で渡すので、ユーザーのgitの設定は変えない。
+# Claudeが動かすgitとghにだけ、コミットとマージの検査を渡す。環境変数で渡すので、ユーザーの設定は変えない。
 set -u
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 . "$ROOT/skills/verify-changes/common.sh"
 
 # WindowsのPowerShellツールには、/ を含む値が渡らない。検査の名前だけが届くとgitが動かなくなるため、Windowsでは渡さない。
-[[ -n "${CLAUDE_ENV_FILE:-}" ]] && type -P jq >/dev/null && ! type -P cygpath >/dev/null || exit 0
+[[ -n "${CLAUDE_ENV_FILE:-}" ]] && ! type -P cygpath >/dev/null || exit 0
+printf 'export PATH=%q:"$PATH"\n' "$ROOT/hooks/bin" >>"$CLAUDE_ENV_FILE"
+
+type -P jq >/dev/null || exit 0
 # 設定に書いた検査をgitが動かすのは、2.54から。
 [[ "$(git version 2>/dev/null)" =~ ([0-9]+)\.([0-9]+) ]] &&
   ((BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 54))) || exit 0

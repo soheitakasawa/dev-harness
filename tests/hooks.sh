@@ -409,7 +409,7 @@ session_start() {
 }
 reset
 session_start
-if [[ ! -s "$TMP/env" ]]; then
+if ! grep -q GIT_CONFIG_COUNT "$TMP/env"; then
   echo "gitが2.54より古いかWindowsのため、gitに渡す検査は確かめていない: $(git version)"
   expect "検査を渡せなければ、文字の照合に任せる" 0 "$(find "$CLAUDE_PLUGIN_DATA" -name '*.native' 2>/dev/null | wc -l | tr -d ' ')"
 else
@@ -500,6 +500,123 @@ E
   expect "Claudeの中のClaudeでも、検査を重ねない" "$(cat "$TMP/env")" "$(. "$TMP/env"; session_start; cat "$TMP/env")"
   expect "前からある設定の後ろに足す" 5 "$(export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c; session_start; . "$TMP/env"; echo "$GIT_CONFIG_COUNT")"
 fi
+
+# 計画や報告の「一般的な方法か」の行。
+printf '%s\n' '{"message":{"content":[{"type":"tool_use","input":{"url":"https://example.com/doc"}}]}}' \
+  '{"message":{"content":[{"type":"tool_result","content":"src/a.py git log --grep=\"x\""}]}}' \
+  '{"message":{"content":[{"type":"text","text":"https://example.com/none `zzz`"}]}}' >"$TMP/transcript"
+stop() {
+  fire Stop '' "$(jq -cn --arg m "$1" --arg t "$TMP/transcript" --argjson a "${2:-false}" \
+    '{last_assistant_message: $m, transcript_path: $t, stop_hook_active: $a}')" | jq -r .decision
+}
+while IFS= read -r line; do
+  expect "見た先が無ければ書き直させる: $line" block "$(stop "計画です。"$'\n'"$line"$'\n'"続き https://example.com/doc")"
+done <<'E'
+一般的な方法か: はい
+- **一般的な方法か:** 違います。理由はほかの人に影響するため
+一般的な方法か：はい(https://example.com/none)
+一般的な方法か: はい(`zzz` と同じ)
+1. 一般的な方法か: はい
+E
+while IFS= read -r line; do
+  expect "書き直させない: $line" "" "$(stop "計画です。"$'\n'"$line")"
+done <<'E'
+一般的な方法か: 調べていない
+**一般的な方法か:** 調べていない
+一般的な方法か: はい(https://example.com/doc)
+一般的な方法か: 違う([文書](https://example.com/doc)。理由は…)
+一般的な方法か: はい(`zzz` と `src/a.py` にそろえる)
+一般的な方法か: はい(`--grep="x"` の形)
+一般的な方法か: はい。https://example.com/doc#sectionと同じ
+一般的な方法か: はい。見た先は https://example.com/doc.
+> 一般的な方法か: はい(見た先)／調べていない
+報告に「一般的な方法か: はい」と書く規則です
+E
+expect "書き直させるのは1回だけ" "" "$(stop '一般的な方法か: はい' true)"
+
+# PRのマージ。ghの代わりに、決めたPRを返す台本を置く。
+mkdir "$TMP/realgh"
+cat >"$TMP/realgh/gh" <<'E'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GH_LOG"
+[[ "$1 $2" == "pr view" ]] || exit 0
+[[ -z "${GH_FAIL:-}" ]] || exit 1
+jq -r "${!#}" "$GH_PR"
+E
+chmod +x "$TMP/realgh/gh"
+export GH_LOG="$TMP/gh.log" GH_PR="$TMP/pr.json"
+pr="$TMP/pr"
+git init -q "$pr"
+git -C "$pr" config user.name t
+git -C "$pr" config user.email t@t
+git -C "$pr" config dev-harness.test true
+git -C "$pr" remote add origin https://github.com/o/r.git
+save() { (cd "$pr" && echo "$1" >"$1" && git add -A && git commit -qm "$1" && git rev-parse HEAD); }
+pr_is() {
+  jq -n --arg h "$1" --arg p "${2:-a.py}" --argjson n "${3:-1}" \
+    '{number: 7, url: "https://github.com/o/r/pull/7", headRefOid: $h, changedFiles: $n, files: [{path: $p}]}' >"$GH_PR"
+}
+# $1のコマンドを動かし、本物のghのマージまで届いたかを返す。
+merges() {
+  : >"$GH_LOG"
+  (cd "${2:-$pr}" && PATH="$ROOT/hooks/bin:$TMP/realgh:$PATH" bash -c "$1") >"$TMP/gh.out" 2>&1
+  grep -c '^pr.* merge' "$GH_LOG"
+}
+base=$(save base)
+one=$(save one)
+pr_is "$one"
+while IFS= read -r cmd; do
+  expect "合格の記録が無ければ、マージを止める: $cmd" "0 1" "$(merges "$cmd") $(grep -c 'PR #7 の最新の中身' "$TMP/gh.out")"
+done <<'E'
+gh pr merge 7 --merge
+gh pr merge --rebase -t "x y" 7
+gh pr merge -dt "x y" 7
+gh pr -R o/r merge 7 -m
+gh pr merge
+for n in 7; do gh pr merge $n --merge --match-head-commit abc; done
+python3 -c 'import subprocess; subprocess.run(["gh","pr","merge","7"])'
+E
+merges 'gh pr merge -db text 7 -R o/r' >/dev/null
+expect "本文を番号と取り違えずに、PRを読む" "pr view 7 -R o/r" "$(head -1 "$GH_LOG" | cut -d' ' -f1-5)"
+expect "ユーザーが許可した形なら通す" 1 "$(merges 'DEV_HARNESS_UNTESTED=1 gh pr merge 7')"
+expect "許可の形は、ユーザーに確かめる" ask "$(try 'DEV_HARNESS_UNTESTED=1 gh pr merge 7 --merge')"
+expect "マージでなければ、PRを読まずに通す" "issue list --search merge x" "$(merges 'gh issue list --search "merge x"' >/dev/null; cat "$GH_LOG")"
+expect "PRを読めなければ、理由を伝えて止める" "0 1" "$(GH_FAIL=1 merges 'gh pr merge 7') $(grep -c 'PRを読めず' "$TMP/gh.out")"
+pr_is "$one" docs/a.md
+expect "文書だけのPRは止めない" 1 "$(merges 'gh pr merge 7')"
+pr_is "$one" docs/a.md 101
+expect "一覧に載りきらないPRは、文書だけとみなさない" 0 "$(merges 'gh pr merge 7')"
+pr_is "$one"
+git -C "$pr" remote set-url origin https://github.com/o/r2.git
+expect "別のリポジトリのPRは見ない" 1 "$(merges 'gh pr merge 7 -R o/r')"
+git -C "$pr" remote set-url origin git@github.com:o/r.git
+expect "sshのリモートでも見る" 0 "$(merges 'gh pr merge 7')"
+mcp() { decision "$(fire PreToolUse mcp__github__merge_pull_request "$(jq -cn --arg d "$pr" '{cwd: $d, tool_input: {owner: "o", repo: "r", pull_number: 7}}')")"; }
+expect "MCPのマージも止める" deny "$(PATH="$TMP/realgh:$PATH" mcp)"
+
+(cd "$pr" && echo x >dirty && bash "$record" run >/dev/null)
+expect "コミットしていない変更が混ざった合格では通さない" 0 "$(merges 'gh pr merge 7')"
+rm "$pr/dirty"
+two=$(save two)
+(cd "$pr" && bash "$record" run >/dev/null)
+expect "まとめた版で合格していれば、含まれるPRを通す" 1 "$(merges 'gh pr merge 7')"
+expect "MCPのマージも、合格していれば通す" null "$(PATH="$TMP/realgh:$PATH" mcp)"
+pr_is "$(save three)"
+expect "合格した後に積んだコミットは止める" 0 "$(merges 'gh pr merge 7')"
+(cd "$pr" && bash "$record" run >/dev/null)
+(cd "$pr" && git commit -q --amend -m again)
+pr_is "$(git -C "$pr" rev-parse HEAD)"
+expect "同じ中身なら、コミットが違っても通す" 1 "$(merges 'gh pr merge 7')"
+pr_is 1111111111111111111111111111111111111111
+expect "手元に無いコミットは止める" 0 "$(merges 'gh pr merge 7')"
+git -C "$pr" config --unset dev-harness.test
+expect "テストのコマンドを決めていなければ、PRを読まずに通す" "pr merge 7" "$(merges 'gh pr merge 7' >/dev/null; cat "$GH_LOG")"
+mkdir -p "$TMP/other/hooks/bin"
+cp "$ROOT/hooks/bin/gh" "$TMP/other/hooks/bin/gh"
+mkdir "$TMP/link"
+ln -s "$ROOT/hooks/bin/gh" "$TMP/link/gh"
+expect "自分へのリンクを、本物と取り違えない" 1 "$(merges "PATH='$TMP/link':\$PATH DEV_HARNESS_UNTESTED=1 gh pr merge 7")"
+expect "別の場所の同じ台本と、呼び合わない" 1 "$(merges "PATH='$TMP/other/hooks/bin':\$PATH gh pr merge 7")"
 
 mkdir "$TMP/bin"
 for name in bash cat dirname grep; do

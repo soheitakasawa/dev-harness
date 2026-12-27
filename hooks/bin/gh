@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# git-env.sh がPATHの先頭に置く。台本やループの中のマージも、実際の引数で確かめるため、ghの手前で受ける。
+set -u
+
+# 自分や、別の場所に置いたdev-harnessの同じ台本を選ぶと、呼び合って終わらない。
+while IFS= read -r real; do
+  [[ "$real" == */hooks/bin/gh || "$real" -ef "${BASH_SOURCE[0]}" ]] || break
+  real=""
+done < <(type -aP gh)
+[[ -n "${real:-}" ]] || {
+  echo "gh: command not found" >&2
+  exit 127
+}
+
+gate="$(dirname "${BASH_SOURCE[0]}")/../merge-gate.sh"
+if [[ " $* " == *" merge "* && -f "$gate" ]]; then
+  bash "$gate" "$real" "$@" || exit 1
+fi
+exec "$real" "$@"
