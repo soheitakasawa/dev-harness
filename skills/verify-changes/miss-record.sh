@@ -68,14 +68,23 @@ add() {
 
 remind() {
   type -P jq >/dev/null || exit 0
-  local input event cmd output commits fixes target
+  local input event cmd session output commits fixes target
   input=$(cat)
-  [[ "$input" == *commit* ]] || exit 0
+  [[ "$input" == *commit* ]] || compgen -G "$MARK_DIR/*.commits.miss" >/dev/null || exit 0
   event=$(jq -r '.hook_event_name // ""' <<<"$input")
   cmd=$(jq -r '.tool_input.command // ""' <<<"$input")
-  is_git_commit "$cmd" || exit 0
-  output=$(jq -r '(.tool_response | if type == "object" then .stdout else . end) // .error // "" | tostring' <<<"$input")
-  commits=$(grep -E '^\[.* [0-9a-f]{7,}\] ' <<<"$output")
+  session=$(jq -r '.session_id // ""' <<<"$input")
+  if is_native "$session"; then
+    # コミットの出力と同じ形にそろえる。
+    commits=$(take_commits "$session" miss | while IFS=$'\t' read -r hash dir; do
+      git -C "$dir" log -1 --format='[- %h] %s' "$hash" 2>/dev/null
+    done)
+    [[ -n "$commits" ]] || exit 0
+  else
+    is_git_commit "$cmd" || exit 0
+    output=$(jq -r '(.tool_response | if type == "object" then .stdout else . end) // .error // "" | tostring' <<<"$input")
+    commits=$(grep -E '^\[.* [0-9a-f]{7,}\] ' <<<"$output")
+  fi
   if [[ -n "$commits" ]]; then
     fixes=$(sed -nE "s/^\[.* ([0-9a-f]{7,})\] $FIX.*/\1/p" <<<"$commits" | paste -sd ' ' -)
     [[ -n "$fixes" ]] || exit 0

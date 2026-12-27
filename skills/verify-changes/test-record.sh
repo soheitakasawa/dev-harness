@@ -46,15 +46,31 @@ run() {
   exit $status
 }
 
-check() {
-  type -P jq >/dev/null || exit 0
-  local input cmd cwd session dir
-  input=$(cat)
-  [[ "$input" == *commit* ]] || exit 0
-  { IFS= read -r -d '' cmd; IFS= read -r -d '' cwd; IFS= read -r -d '' session; } < <(
-    jq -j '(.tool_input.command // ""), "\u0000", (.cwd // ""), "\u0000", (.session_id // ""), "\u0000"' <<<"$input")
-  is_git_commit "$cmd" || exit 0
-  dir=$cwd
+notice=""
+
+unknown() {
+  log 不明 "$1" "$session"
+  git -C "$1" config --get dev-harness.test >/dev/null 2>&1 &&
+    notice+="コミットした場所を読み取れず、テストの合格の記録と照合していない。次からは \`cd <絶対パス> && git commit\` の形にする。"$'\n'
+}
+
+check_commit() {
+  local hash
+  hash=$(git -C "$2" rev-parse -q --verify "$1^{commit}" 2>/dev/null) && cd "$(git -C "$2" rev-parse --show-toplevel)" || return
+  git config --get dev-harness.test >/dev/null || return
+  git diff-tree --no-commit-id --name-only --no-renames --diff-merges=first-parent -r --root "$hash" | grep -vqE '\.md$' || return
+  if [[ -f "$(record_dir)/$(git rev-parse "$hash^{tree}")" ]]; then
+    log 一致 "$PWD" "$session"
+  else
+    log 記録なし "$PWD" "$session"
+    notice+="コミット ${hash:0:9} ($PWD)の中身には、テスト全体の合格の記録が無い。変更の重さが普通以上なら、pushの前に verify-changes の「テスト」の手順で回す。軽い変更、または同じ中身を別の方法で全件回したなら、そのことを報告に書く。"$'\n'
+  fi
+}
+
+# gitに検査を渡せない環境で、コマンドの文字からコミットした場所を読む。
+check_command() {
+  local cmd=$1 dir=$cwd
+  is_git_commit "$cmd" || return
   if [[ $cmd =~ ^cd[[:space:]]+([^\;\&\|[:space:]]+)[[:space:]]*(\&\&|\;) ]]; then
     dir=${BASH_REMATCH[1]}
     cmd=${cmd#"${BASH_REMATCH[0]}"}
@@ -67,18 +83,26 @@ check() {
   fi
   if [[ $dir != /* ]] || [[ $dir == *'$'* ]] || grep -Eiq '(^|[;&|(`[:space:]])(cd|chdir|pushd|sl|set-location|push-location)([[:space:]]|$)' <<<"$cmd" ||
     grep -Eq '[Gg][Ii][Tt](\.[Ee][Xx][Ee])?["'\'']?[[:space:]]+-C' <<<"$cmd"; then
-    log 不明 "$cwd" "$session"
-    exit 0
-  fi
-  local top
-  cd "$dir" 2>/dev/null && top=$(git rev-parse --show-toplevel 2>/dev/null) && cd "$top" || exit 0
-  git config --get dev-harness.test >/dev/null || exit 0
-  git diff-tree --no-commit-id --name-only --no-renames --diff-merges=first-parent -r --root HEAD | grep -vqE '\.md$' || exit 0
-  if [[ -f "$(record_dir)/$(git rev-parse 'HEAD^{tree}')" ]]; then
-    log 一致 "$PWD" "$session"
+    unknown "$cwd"
   else
-    log 記録なし "$PWD" "$session"
+    check_commit HEAD "$dir"
   fi
+}
+
+check() {
+  type -P jq >/dev/null || exit 0
+  local input cmd cwd session event hash dir
+  input=$(cat)
+  [[ "$input" == *commit* ]] || compgen -G "$MARK_DIR/*.commits.test" >/dev/null || exit 0
+  { for name in cmd cwd session event; do IFS= read -r -d '' "$name"; done; } < <(
+    jq -j '(.tool_input.command, .cwd, .session_id, .hook_event_name) | (. // ""), "\u0000"' <<<"$input")
+  if is_native "$session"; then
+    while IFS=$'\t' read -r hash dir; do check_commit "$hash" "$dir"; done < <(take_commits "$session" test)
+  elif [[ "$event" != PostToolUseFailure ]]; then
+    check_command "$cmd"
+  fi
+  [[ -z "$notice" ]] || jq -n --arg event "${event:-PostToolUse}" --arg notice "$notice" \
+    '{hookSpecificOutput: {hookEventName: $event, additionalContext: $notice}}'
 }
 
 case "${1:-}" in

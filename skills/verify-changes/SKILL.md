@@ -22,7 +22,7 @@ description: 実装後の確認の手順。変更をコミットする前、issu
 
 ## テスト
 
-`git config dev-harness.test` でテストのコマンドを決めたリポジトリでは、スイート全体を `bash "${CLAUDE_SKILL_DIR}/test-record.sh" run` で回す(PowerShellではなくBashツールで)。合格した中身が記録され、コミットのときに照合される。
+`git config dev-harness.test` でテストのコマンドを決めたリポジトリでは、スイート全体を `bash "${CLAUDE_SKILL_DIR}/test-record.sh" run` で回す(PowerShellではなくBashツールで)。合格した中身が記録され、コミットのときに照合される。合格の記録が無いと知らされたら、重さが普通以上なら、pushの前に回す。
 
 ## 取りこぼしの記録
 
