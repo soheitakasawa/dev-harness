@@ -8,6 +8,7 @@ on:
       - 'hooks/**'
       - 'rules/**'
       - 'skills/**/*.sh'
+      - 'skills/dev-workflow/SKILL.md'
       - 'skills/verify-changes/SKILL.md'
       - 'tests/**'
   workflow_dispatch:
