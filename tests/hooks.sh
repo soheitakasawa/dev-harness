@@ -647,6 +647,10 @@ while IFS= read -r file; do
   done < <(awk '/^ *```/ { fence = !fence } !fence' "$file" | grep -oE '\]\([^)#: ]+\)' | sed 's/^](//; s/)$//')
 done < <(find "$ROOT/README.md" "$ROOT/rules" "$ROOT/skills" -name '*.md')
 
+# 会話の要約の後、Claude Codeはスキルの本文を先頭の5,000トークンまでしか戻さず、超えた分の手順は末尾から失われる。
+length=$(jq -Rs length <"$ROOT/skills/dev-workflow/SKILL.md")
+expect "dev-workflowの本文が5,000文字以内(今は$length文字)" 1 "$((length <= 5000))"
+
 expect "hookが異常終了しない" "" "$(sort -u "$TMP/hook-failures" 2>/dev/null)"
 
 printf '%d件中%d件が失敗\n' "$total" "$failed"
