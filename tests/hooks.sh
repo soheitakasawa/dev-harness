@@ -574,8 +574,12 @@ gh pr merge -dt "x y" 7
 gh pr -R o/r merge 7 -m
 gh pr merge
 for n in 7; do gh pr merge $n --merge --match-head-commit abc; done
-python3 -c 'import subprocess; subprocess.run(["gh","pr","merge","7"])'
 E
+# Windowsでは、ほかの言語から台本を起動できず、台本をPATHに置いてもいない。
+if ! type -P cygpath >/dev/null; then
+  merged=$(merges "python3 -c 'import subprocess; subprocess.run([\"gh\",\"pr\",\"merge\",\"7\"])'")
+  expect "ほかの言語から動かすマージも止める" "0 1" "$merged $(grep -c 'PR #7 の最新の中身' "$TMP/gh.out")"
+fi
 merges 'gh pr merge -db text 7 -R o/r' >/dev/null
 expect "本文を番号と取り違えずに、PRを読む" "pr view 7 -R o/r" "$(head -1 "$GH_LOG" | cut -d' ' -f1-5)"
 expect "ユーザーが許可した形なら通す" 1 "$(merges 'DEV_HARNESS_UNTESTED=1 gh pr merge 7')"
