@@ -4,6 +4,7 @@ set -u
 
 input=$(cat)
 [[ "$input" == *一般的な方法か* ]] && type -P jq >/dev/null || exit 0
+. "$(dirname "${BASH_SOURCE[0]}")/../skills/verify-changes/common.sh"
 
 transcript=$(jq -r '.transcript_path // ""' <<<"$input")
 # 見た先が書いてあっても、会話の中で実際に開いたか検索したものでなければ、見たことにしない。
